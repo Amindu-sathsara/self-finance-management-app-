@@ -1,15 +1,22 @@
-import { createHash } from 'node:crypto';
 import type { RequestHandler } from 'express';
 import './db.js';
 import { Session } from '../models/index.js';
-
-export const hash = (t: string) => createHash('sha256').update(t).digest('hex');
-
+import { verifyAccessToken } from './tokens.js';
 
 export const requireUser: RequestHandler = async (req, res, next) => {
-  const token = req.cookies.session ?? req.headers.authorization?.replace('Bearer ', '');
-  const session = token && await Session.findOne({ tokenHash: hash(String(token)) });
-  if (!session || session.expiresAt < new Date()) return res.status(401).json({ error: 'Please log in' });
-  res.locals.userId = session.userId;
+  const match = /^Bearer\s+(\S+)$/i.exec(req.get('authorization') ?? '');
+  if (!match) return res.status(401).json({ error: 'Please log in' });
+
+  const claims = await verifyAccessToken(match[1]);
+  if (!claims) return res.status(401).json({ error: 'Please log in' });
+
+  const activeSession = await Session.exists({
+    _id: claims.sessionId,
+    userId: claims.userId,
+    expiresAt: { $gt: new Date() },
+  });
+  if (!activeSession) return res.status(401).json({ error: 'Please log in' });
+
+  res.locals.userId = claims.userId;
   next();
 };
